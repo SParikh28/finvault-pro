@@ -8,10 +8,11 @@
   <meta name="description" content="FinVault Pro personal finance and expense tracker" />
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icon-192.png" type="image/png" />
-  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
@@ -405,7 +406,22 @@
 .currency-help{font-size:11px;color:var(--text-muted);margin-top:4px}
 @media(max-width:700px){.month-compare-grid,.goal-coach-grid{grid-template-columns:1fr}.goal-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.goal-detail-backdrop{padding:7px}.goal-detail-shell{margin:4px auto;border-radius:13px}}
 
-</style>
+
+    /* Secure account gate and cloud sync */
+    #auth-gate{position:fixed;inset:0;z-index:500;background:linear-gradient(135deg,#0b1220,#172554);display:flex;align-items:center;justify-content:center;padding:18px;overflow:auto}
+    #auth-gate[hidden]{display:none!important}
+    .auth-card{width:100%;max-width:460px;background:#fff;color:#1e293b;border-radius:20px;padding:24px;box-shadow:0 24px 80px #0006}
+    .auth-brand{display:flex;align-items:center;gap:12px;margin-bottom:8px}
+    .auth-logo{width:44px;height:44px;border-radius:13px;background:#2563eb;color:#fff;display:grid;place-items:center;font-weight:800;font-size:21px}
+    .auth-sub{font-size:13px;color:#64748b;line-height:1.5;margin:8px 0 18px}
+    .auth-field{margin:12px 0}.auth-field label{color:#475569}.auth-field input{background:#fff;color:#0f172a;border:1px solid #cbd5e1}
+    .auth-note{font-size:11px;color:#64748b;line-height:1.5;margin-top:12px}
+    #auth-message{min-height:20px;font-size:12px;color:#b91c1c;margin:8px 0}
+    #app-shell[hidden]{display:none!important}
+    #cloud-account-pill{font-size:11px;color:var(--text-muted);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    @media(max-width:520px){.auth-card{padding:19px}.auth-sub{font-size:12px}}
+
+  </style>
 </head>
 <body data-theme="light">
   <!-- PIN Screen -->
@@ -422,7 +438,26 @@
     </div>
   </div>
 
-  <div class="app-shell">
+
+  <section id="auth-gate" aria-label="FinVault secure sign in">
+    <div class="auth-card">
+      <div class="auth-brand"><div class="auth-logo">₹</div><div><h1 style="font-size:21px;color:#0f172a">FinVault Pro</h1><div style="font-size:11px;color:#64748b">Private finance workspace</div></div></div>
+      <p class="auth-sub">Sign in with your owner account to access the same transactions, budgets and savings goals on your phone and laptop.</p>
+      <div class="auth-field"><label for="cloud-project-url">Supabase Project URL</label><input id="cloud-project-url" type="url" placeholder="https://your-project.supabase.co" autocomplete="url"></div>
+      <div class="auth-field"><label for="cloud-anon-key">Supabase Publishable / anon key</label><input id="cloud-anon-key" type="password" placeholder="Paste the public client key" autocomplete="off"></div>
+      <button type="button" class="btn btn-secondary" id="cloud-save-config" style="width:100%">Save backend connection</button>
+      <div style="height:1px;background:#e2e8f0;margin:18px 0"></div>
+      <form id="cloud-login-form">
+        <div class="auth-field"><label for="cloud-email">Owner email</label><input id="cloud-email" type="email" required autocomplete="username" placeholder="Your account email"></div>
+        <div class="auth-field"><label for="cloud-password">Password</label><input id="cloud-password" type="password" required autocomplete="current-password" placeholder="Your account password"></div>
+        <button type="submit" class="btn btn-primary" id="cloud-login-button" style="width:100%;padding:11px">Sign in securely</button>
+      </form>
+      <div id="auth-message" role="status" aria-live="polite"></div>
+      <p class="auth-note">Your password is handled by Supabase Authentication and is never stored in FinVault. Only the public client key belongs here. Never paste a service-role or secret key into this app.</p>
+      <p class="auth-note">Your local data is kept on this device and can be merged into your cloud account at first sign-in. Keep a backup before migrating.</p>
+    </div>
+  </section>
+  <div class="app-shell" id="app-shell" hidden>
     <!-- Collapsible 17-Page Sidebar -->
     <aside class="sidebar" id="sidebar">
       <div class="brand">
@@ -459,6 +494,8 @@
           <h1 class="page-title" id="page-title">Main Dashboard</h1>
         </div>
         <div class="topbar-actions">
+          <span id="cloud-account-pill" title="Signed-in owner account">Not signed in</span>
+          <button type="button" class="btn btn-secondary btn-sm" id="cloud-logout-btn" title="Sign out">Sign out</button>
           <button type="button" class="btn btn-secondary btn-sm" id="quick-trf-btn">⇄ Transfer</button>
           <button type="button" class="btn btn-secondary btn-sm" id="privacy-btn" title="Privacy blur">👁️</button>
           <button type="button" class="btn btn-secondary btn-sm" id="lock-btn" hidden title="Lock app">🔒</button>
@@ -1098,6 +1135,196 @@
     let selectedDate = todayStr();
     const charts = {};
 
+    // Supabase cloud account: local data remains available as an offline cache.
+    const CLOUD_CONFIG_KEY = 'finvault_supabase_config_v1';
+    const CLOUD_LAST_USER_KEY = 'finvault_last_admin_uid';
+    let supabaseClient = null;
+    let cloudUser = null;
+    let cloudSyncTimer = null;
+    let cloudChannel = null;
+    let cloudLastUpdatedAt = null;
+    let cloudWriteBusy = false;
+    let cloudOfflineMode = false;
+
+    function authMessage(message, isError) {
+      const el = document.getElementById('auth-message');
+      if (el) { el.textContent = message || ''; el.style.color = isError ? '#b91c1c' : '#15803d'; }
+    }
+    function readCloudConfig() {
+      try { return JSON.parse(localStorage.getItem(CLOUD_CONFIG_KEY) || 'null'); } catch (e) { return null; }
+    }
+    function saveCloudConfig() {
+      const url = document.getElementById('cloud-project-url').value.trim().replace(/\/$/, '');
+      const key = document.getElementById('cloud-anon-key').value.trim();
+      if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url) || !key) {
+        authMessage('Enter a valid Supabase project URL and its public anon/publishable key.', true); return false;
+      }
+      localStorage.setItem(CLOUD_CONFIG_KEY, JSON.stringify({url:url,key:key}));
+      return initSupabaseClient();
+    }
+    function initSupabaseClient() {
+      const cfg = readCloudConfig();
+      if (!cfg || !cfg.url || !cfg.key) { authMessage('First enter and save your Supabase Project URL and public key.', true); return false; }
+      if (!window.supabase || !window.supabase.createClient) { authMessage('The secure login library did not load. Check your internet connection and refresh.', true); return false; }
+      try {
+        if (!supabaseClient) supabaseClient = window.supabase.createClient(cfg.url, cfg.key, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+        return true;
+      } catch (e) { authMessage('Could not connect to Supabase. Check the project URL and public key.', true); return false; }
+    }
+    function hasLocalFinanceData(d) {
+      return !!(d && ((d.transactions && d.transactions.length) || (d.goals && d.goals.length) || (d.goalContributions && d.goalContributions.length)));
+    }
+    function mergeFinanceStates(remote, local) {
+      const base = Object.assign({}, local || {}, remote || {});
+      const arrayKeys = ['transactions','goals','goalContributions','recurring','subscriptions','templates','readAlerts','accounts'];
+      arrayKeys.forEach(function(k){
+        const map = new Map();
+        (Array.isArray(local && local[k]) ? local[k] : []).forEach(function(x){ if(x && x.id != null) map.set(String(x.id),x); else map.set(JSON.stringify(x),x); });
+        (Array.isArray(remote && remote[k]) ? remote[k] : []).forEach(function(x){ if(x && x.id != null) map.set(String(x.id),x); else map.set(JSON.stringify(x),x); });
+        if (map.size) base[k] = Array.from(map.values());
+        else if (Array.isArray(remote && remote[k])) base[k] = remote[k];
+      });
+      ['customExpCats','customIncCats'].forEach(function(k){ base[k] = Array.from(new Set([...(local && local[k] || []), ...(remote && remote[k] || [])])); });
+      base.budgets = Object.assign({}, (local && local.budgets) || {}, (remote && remote.budgets) || {});
+      base.profile = Object.assign({}, (local && local.profile) || {}, (remote && remote.profile) || {});
+      base.settings = Object.assign({}, (local && local.settings) || {}, (remote && remote.settings) || {});
+      return base;
+    }
+    async function readCloudState() {
+      const result = await supabaseClient.from('finvault_data').select('payload,updated_at').eq('user_id', cloudUser.id).maybeSingle();
+      if (result.error) throw result.error;
+      return result.data;
+    }
+    async function writeCloudState() {
+      if (!supabaseClient || !cloudUser || cloudWriteBusy || cloudOfflineMode) return;
+      cloudWriteBusy = true;
+      try {
+        const result = await supabaseClient.from('finvault_data').upsert({user_id:cloudUser.id,payload:state,updated_at:new Date().toISOString()},{onConflict:'user_id'}).select('updated_at').single();
+        if (result.error) throw result.error;
+        cloudLastUpdatedAt = result.data.updated_at;
+        const pill = document.getElementById('cloud-account-pill');
+        if (pill) pill.title = 'Signed in as ' + cloudUser.email + ' · Cloud sync is up to date';
+      } catch (e) {
+        console.warn('FinVault cloud sync failed:', e);
+        const pill = document.getElementById('cloud-account-pill');
+        if (pill) pill.title = 'Cloud sync pending. Your changes remain saved on this device.';
+      } finally { cloudWriteBusy = false; }
+    }
+    function scheduleCloudSync() {
+      if (!cloudUser || cloudOfflineMode) return;
+      clearTimeout(cloudSyncTimer);
+      cloudSyncTimer = setTimeout(writeCloudState, 900);
+    }
+    function applyRemoteState(remoteRow) {
+      if (!remoteRow || !remoteRow.payload) return;
+      if (cloudLastUpdatedAt && remoteRow.updated_at && new Date(remoteRow.updated_at) <= new Date(cloudLastUpdatedAt)) return;
+      state = mergeFinanceStates(remoteRow.payload, state);
+      cloudLastUpdatedAt = remoteRow.updated_at || cloudLastUpdatedAt;
+      try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch(e) {}
+      try {
+        const req = indexedDB.open(IDB_NAME,1);
+        req.onupgradeneeded = function(e){ e.target.result.createObjectStore(IDB_STORE); };
+        req.onsuccess = function(e){ const db=e.target.result; db.transaction(IDB_STORE,'readwrite').objectStore(IDB_STORE).put(state,'main'); };
+      } catch(e) {}
+      renderAll();
+    }
+    async function refreshCloudState() {
+      if (!supabaseClient || !cloudUser || cloudOfflineMode) return;
+      try {
+        const row = await readCloudState();
+        if (row && row.updated_at && (!cloudLastUpdatedAt || new Date(row.updated_at) > new Date(cloudLastUpdatedAt))) applyRemoteState(row);
+      } catch(e) { console.warn('FinVault cloud refresh unavailable:', e); }
+    }
+    function startCloudRealtime() {
+      if (!supabaseClient || !cloudUser) return;
+      if (cloudChannel) supabaseClient.removeChannel(cloudChannel);
+      cloudChannel = supabaseClient.channel('finvault-sync-' + cloudUser.id)
+        .on('postgres_changes',{event:'UPDATE',schema:'public',table:'finvault_data',filter:'user_id=eq.'+cloudUser.id},function(payload){
+          if (payload && payload.new && payload.new.updated_at && payload.new.updated_at !== cloudLastUpdatedAt) applyRemoteState(payload.new);
+        }).subscribe();
+    }
+    async function finishSignIn(user, allowOffline) {
+      cloudUser = user;
+      cloudOfflineMode = false;
+      try {
+        const profile = await supabaseClient.from('finvault_profiles').select('role').eq('id',user.id).single();
+        if (profile.error) throw profile.error;
+        if (!profile.data || profile.data.role !== 'admin') throw new Error('This account is not the FinVault owner/admin. Ask the project owner to grant the admin role in the database.');
+        localStorage.setItem(CLOUD_LAST_USER_KEY,user.id);
+        const row = await readCloudState();
+        if (row && row.payload) {
+          const merged = mergeFinanceStates(row.payload,state);
+          state = merged;
+          cloudLastUpdatedAt = row.updated_at;
+          // Merge any existing device-only records into the shared account once.
+          if (hasLocalFinanceData(state)) await writeCloudState();
+        } else {
+          await writeCloudState();
+        }
+        document.getElementById('auth-gate').hidden = true;
+        document.getElementById('app-shell').hidden = false;
+        const pill = document.getElementById('cloud-account-pill');
+        if (pill) { pill.textContent = user.email || 'Owner account'; pill.title = 'Signed in as ' + user.email + ' · Cloud sync enabled'; }
+        renderAll();
+        startCloudRealtime();
+        authMessage('');
+      } catch(e) {
+        console.error(e);
+        if (allowOffline && localStorage.getItem(CLOUD_LAST_USER_KEY) === user.id) {
+          cloudOfflineMode = true;
+          document.getElementById('auth-gate').hidden = true;
+          document.getElementById('app-shell').hidden = false;
+          const pill = document.getElementById('cloud-account-pill');
+          if (pill) { pill.textContent = (user.email || 'Owner') + ' · Offline'; pill.title = 'Offline mode: changes are stored locally and will sync after reconnection.'; }
+          renderAll();
+          return;
+        }
+        cloudUser = null;
+        await supabaseClient.auth.signOut();
+        authMessage(e.message || 'Could not load your account. Check your database setup.', true);
+      }
+    }
+    async function signInFinVault(email,password) {
+      if (!initSupabaseClient()) return;
+      authMessage('Signing in…');
+      const result = await supabaseClient.auth.signInWithPassword({email:email,password:password});
+      if (result.error) { authMessage(result.error.message || 'Sign-in failed. Check your email and password.',true); return; }
+      await finishSignIn(result.data.user,false);
+    }
+    async function bootFinVaultAuth() {
+      const cfg = readCloudConfig();
+      if (cfg) {
+        document.getElementById('cloud-project-url').value = cfg.url || '';
+        document.getElementById('cloud-anon-key').value = cfg.key || '';
+        if (initSupabaseClient()) {
+          try {
+            const result = await supabaseClient.auth.getSession();
+            if (result.data && result.data.session) {
+              const user = result.data.session.user;
+              await finishSignIn(user,true);
+            }
+          } catch(e) { authMessage('You are offline. Sign in once while connected to enable offline access on this device.',true); }
+        }
+      }
+      document.getElementById('cloud-save-config').addEventListener('click',function(){ if(saveCloudConfig()) authMessage('Backend connection saved. Now sign in with your owner account.'); });
+      document.getElementById('cloud-login-form').addEventListener('submit',function(e){
+        e.preventDefault();
+        signInFinVault(document.getElementById('cloud-email').value.trim(),document.getElementById('cloud-password').value).catch(function(err){authMessage(err.message || 'Sign-in failed.',true);});
+      });
+      document.getElementById('cloud-logout-btn').addEventListener('click',async function(){
+        if (supabaseClient) await supabaseClient.auth.signOut();
+        if (cloudChannel) { await supabaseClient.removeChannel(cloudChannel); cloudChannel=null; }
+        cloudUser=null; cloudOfflineMode=false;
+        document.getElementById('app-shell').hidden=true;
+        document.getElementById('auth-gate').hidden=false;
+        document.getElementById('cloud-password').value='';
+        authMessage('You have signed out.');
+      });
+      window.addEventListener('focus',refreshCloudState);
+      window.addEventListener('online',function(){ if(cloudUser){ cloudOfflineMode=false; refreshCloudState().then(scheduleCloudSync); } });
+      document.addEventListener('visibilitychange',function(){if(!document.hidden) refreshCloudState();});
+    }
+
     function saveData() {
       try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) {}
       try {
@@ -1111,6 +1338,7 @@
           };
         }
       } catch (e) {}
+      scheduleCloudSync();
     }
 
     function todayStr() {
@@ -2251,6 +2479,7 @@
     processRecurring();
     applyTheme();
     renderAll();
+    bootFinVaultAuth();
   </script>
 
   <script>
